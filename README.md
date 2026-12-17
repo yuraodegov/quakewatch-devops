@@ -12,7 +12,7 @@ This repository takes the application through the full DevOps lifecycle:
 |-------|-------|--------|
 | 1 | Docker — containerization, Docker Hub | ✅ |
 | 2 | Kubernetes — Deployment, Service, HPA, probes, CronJob | ✅ |
-| 3 | Helm, GitHub Actions CI/CD, ArgoCD (GitOps) | ⏳ |
+| 3 | Helm, GitHub Actions CI/CD, ArgoCD (GitOps) | ✅ |
 | 4 | Terraform + AWS (VPC, EC2, K3s) | ⏳ |
 
 ---
@@ -30,7 +30,10 @@ quakewatch-devops/
 ├── Dockerfile           # Production image (python:3.12-slim + gunicorn, non-root)
 ├── .dockerignore        # Keeps the build context small
 ├── docker-compose.yml   # Local run with port mapping, healthcheck and log volume
-└── k8s/                 # Kubernetes manifests (Phase 2)
+├── k8s/                 # Kubernetes manifests (Phase 2)
+├── helm/quakewatch-chart/  # Helm chart (Phase 3)
+├── argocd/              # ArgoCD Application manifest (Phase 3)
+└── .github/workflows/   # CI (ci.yml) and CD (cd.yml) pipelines (Phase 3)
 ```
 
 ## Endpoints
@@ -227,6 +230,115 @@ kubectl delete -f k8s/
 helm uninstall metrics-server -n kube-system
 kubectl config set-context --current --namespace=default
 ```
+
+## Phase 3 — Helm, CI/CD and GitOps
+
+### Overview
+
+```
+feature/* branch ──push──► CI: pylint + docker build
+        │
+        └──Pull Request──► CI runs again on the PR ──► merge to main
+                                                         │
+                         ┌───────────────────────────────┤
+                         ▼                               ▼
+          CD: build image, push to Docker Hub    ArgoCD sees the new commit in main
+          (tags: latest, sha-<commit>)           and syncs the Helm chart to the cluster
+```
+
+### Helm chart (`helm/quakewatch-chart/`)
+
+The Phase 2 manifests converted to one chart. Everything that changes between
+environments is in `values.yaml`:
+
+| Template | Values |
+|----------|--------|
+| `deployment.yaml` | `replicaCount`, `image.*`, `resources`, `readinessProbe`, `livenessProbe` |
+| `service.yaml` | `service.type`, `service.port`, `service.nodePort` |
+| `configmap.yaml` / `secret.yaml` | `config.*` / `secret.*` |
+| `hpa.yaml` | `autoscaling.*` (when enabled, the Deployment does not set `replicas`) |
+| `cronjob.yaml` | `healthcheck.*` |
+
+The Deployment has `checksum/config` and `checksum/secret` annotations, so pods are
+restarted when the ConfigMap or the Secret changes.
+
+`image.tag` empty means `appVersion` from `Chart.yaml`.
+
+```bash
+helm lint helm/quakewatch-chart
+helm template qw helm/quakewatch-chart        # render locally, no cluster needed
+```
+
+The chart is published to Docker Hub as an OCI artifact:
+
+```bash
+helm package helm/quakewatch-chart -d /tmp
+helm push /tmp/quakewatch-chart-<version>.tgz oci://registry-1.docker.io/yuraodegov
+helm show chart oci://registry-1.docker.io/yuraodegov/quakewatch-chart --version <version>
+```
+
+### Branching strategy
+
+- `main` always holds working code. Nobody commits to it directly.
+- Every change goes to a short-lived branch `feature/<name>`, is pushed, and is merged
+  through a Pull Request after CI passes. The branch is deleted after the merge.
+- A merge to `main` is a release: CD publishes a new image, ArgoCD deploys the chart.
+
+### CI (`.github/workflows/ci.yml`)
+
+Runs on push to any branch except `main` and on Pull Requests to `main`.
+
+1. **Pylint** on `app.py`, `dashboard.py`, `utils.py`; the job fails below 9.0.
+2. **Docker build** (only if lint passed); the image is built but not pushed.
+
+The first CI run failed with a score of 7.39. Fixing it also fixed a real bug:
+`requests.get` had no timeout, so a slow USGS API could block a gunicorn worker forever.
+All calls now use `timeout=USGS_TIMEOUT` (10 s). Current score: 10.00.
+
+### CD (`.github/workflows/cd.yml`)
+
+Runs on push to `main` (that is, after a merge) and manually (`workflow_dispatch`).
+Logs in to Docker Hub with repository secrets `DOCKERHUB_USERNAME` and
+`DOCKERHUB_TOKEN`, then builds and pushes `yuraodegov/quakewatch` with two tags:
+`latest` and `sha-<short commit>`. The sha tag shows exactly which commit an image
+was built from.
+
+### ArgoCD (`argocd/quakewatch-app.yaml`)
+
+The Application reads the chart from this repository (`main`, `helm/quakewatch-chart`)
+and deploys it to the `quakewatch` namespace with automated sync, `prune` and
+`selfHeal`.
+
+```bash
+kubectl apply -f argocd/quakewatch-app.yaml
+kubectl port-forward svc/argocd-server -n argocd 8081:443   # UI: https://localhost:8081
+kubectl port-forward -n quakewatch svc/quakewatch 5000:5000  # app: http://localhost:5000
+```
+
+The HPA needs metrics-server. It is a cluster add-on, not part of the app, so it is
+installed once outside the chart (see Phase 2, or
+`kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml`
+plus the `--kubelet-insecure-tls` arg on Docker Desktop). Without it the HPA shows
+`cpu: <unknown>` and ArgoCD marks the app Degraded.
+
+Docker Desktop runs Kubernetes in kind mode, where NodePort 30500 is not reachable on
+localhost, so the app is opened with `port-forward`.
+
+### Deploying a change through Git
+
+To deploy the code with the pylint fixes, I changed two lines in a feature branch:
+`image.tag: "sha-6d2c968"` in `values.yaml` and `version: 0.1.1` in `Chart.yaml`.
+After the merge, ArgoCD synced the chart without any kubectl command: the Deployment got
+revision 2, a new ReplicaSet started pods with the new image, and the old pods were
+removed only after the new ones passed the readiness probe.
+
+```bash
+kubectl rollout history deployment/quakewatch -n quakewatch
+kubectl get pods -n quakewatch -o 'custom-columns=POD:.metadata.name,IMAGE:.spec.containers[0].image'
+```
+
+Rollback works the same way: revert the commit in `main`, and ArgoCD returns the
+previous version.
 
 ## Notes
 
