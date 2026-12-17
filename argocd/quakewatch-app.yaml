@@ -1,0 +1,28 @@
+# ArgoCD Application for QuakeWatch (Phase 3).
+# ArgoCD renders the Helm chart from this repo (branch main) and keeps the
+# cluster in sync with it: every change merged to main is applied automatically.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: quakewatch
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io  # delete app resources together with the app
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/yuraodegov/quakewatch-devops.git
+    targetRevision: main
+    path: helm/quakewatch-chart
+    helm:
+      valueFiles:
+        - values.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: quakewatch
+  syncPolicy:
+    automated:
+      prune: true     # remove resources that were deleted from the chart
+      selfHeal: true  # revert manual changes made with kubectl
+    syncOptions:
+      - CreateNamespace=true

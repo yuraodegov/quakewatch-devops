@@ -5,6 +5,6 @@ name: quakewatch-chart
 description: QuakeWatch - Flask earthquake dashboard (DevOps Experts final project)
 type: application
 # Version of the chart itself - bump on every chart change
-version: 0.1.0
+version: 0.1.1
 # Version of the application image deployed by default
 appVersion: "1.0.0"
