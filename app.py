@@ -1,14 +1,21 @@
-import matplotlib
-matplotlib.use('Agg')  # Force non-GUI backend before any other matplotlib import
-
+"""QuakeWatch Flask application factory and logging setup."""
 import os
 import logging
 from logging.handlers import RotatingFileHandler
-from flask import Flask
+
+import matplotlib
+matplotlib.use('Agg')  # Force non-GUI backend before pyplot is imported (via utils)
+
+# These imports must come after matplotlib.use(), so the position check is disabled here
+# pylint: disable=wrong-import-position
+from flask import Flask, request
 from dashboard import dashboard_blueprint
 from utils import timestamp_to_str  # Import our custom filter
+# pylint: enable=wrong-import-position
+
 
 def create_app():
+    """Create and configure the Flask application."""
     app = Flask(__name__)
 
     # -------------------------
@@ -33,8 +40,8 @@ def create_app():
 
     @app.before_request
     def log_request_info():
-        from flask import request
-        usage_logger.info(f"{request.remote_addr} - {request.method} {request.url}")
+        # Lazy % formatting: the string is built only if the record is emitted
+        usage_logger.info("%s - %s %s", request.remote_addr, request.method, request.url)
 
     # Register our blueprint
     app.register_blueprint(dashboard_blueprint)
@@ -44,6 +51,7 @@ def create_app():
 
     return app
 
+
 if __name__ == '__main__':
-    app = create_app()
-    app.run(host='0.0.0.0', debug=True)
+    application = create_app()
+    application.run(host='0.0.0.0', debug=True)
