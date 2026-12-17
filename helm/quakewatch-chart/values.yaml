@@ -6,7 +6,7 @@ image:
   repository: yuraodegov/quakewatch
   pullPolicy: IfNotPresent
   # Empty = use appVersion from Chart.yaml
-  tag: ""
+  tag: "sha-6d2c968"
 
 # Container port (gunicorn --bind 0.0.0.0:${PORT})
 containerPort: 5000
