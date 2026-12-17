@@ -1,0 +1,45 @@
+# CI for QuakeWatch: runs on every branch except main and on pull requests to main.
+# A failed job blocks the change before it reaches main.
+name: CI
+
+on:
+  push:
+    branches-ignore:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  lint:
+    name: Pylint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pylint
+
+      # The job fails if the overall pylint score is below 9.0
+      - name: Run pylint
+        run: pylint --fail-under=9.0 app.py dashboard.py utils.py
+
+  build:
+    name: Docker build
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      # Build only, no push: CI checks that the image still builds
+      - name: Build image
+        run: docker build -t quakewatch:ci-${{ github.sha }} .
