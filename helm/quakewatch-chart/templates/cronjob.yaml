@@ -1,0 +1,43 @@
+{{- if .Values.healthcheck.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "quakewatch.fullname" . }}-healthcheck
+  labels:
+    {{- include "quakewatch.labels" . | nindent 4 }}
+spec:
+  schedule: {{ .Values.healthcheck.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: healthcheck
+              image: {{ .Values.healthcheck.image }}
+              env:
+                - name: HEALTHCHECK_URL
+                  value: {{ include "quakewatch.healthUrl" . | quote }}
+              command: ["sh", "-c"]
+              args:
+                - |
+                  echo "$(date '+%Y-%m-%d %H:%M:%S') checking $HEALTHCHECK_URL"
+                  if wget -q -T 5 -O - "$HEALTHCHECK_URL"; then
+                    echo ""
+                    echo "OK: QuakeWatch is up"
+                  else
+                    echo "FAIL: QuakeWatch is not responding"
+                    exit 1
+                  fi
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 16Mi
+                limits:
+                  cpu: 100m
+                  memory: 32Mi
+{{- end }}

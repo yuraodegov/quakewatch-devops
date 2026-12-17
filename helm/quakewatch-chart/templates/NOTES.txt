@@ -1,0 +1,10 @@
+QuakeWatch {{ include "quakewatch.image" . }} is deployed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+Chart {{ .Chart.Name }} {{ .Chart.Version }}.
+
+Open the application:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "quakewatch.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+  then http://localhost:{{ .Values.service.port }}
+{{- if .Values.autoscaling.enabled }}
+
+The HPA ({{ .Values.autoscaling.minReplicas }}-{{ .Values.autoscaling.maxReplicas }} replicas) needs metrics-server in the cluster.
+{{- end }}
